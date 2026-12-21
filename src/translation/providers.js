@@ -435,8 +435,131 @@ function translateWithDemo(text, promptCtx, variant = 'primary') {
   };
 }
 
+function encodePlaceholdersForMt(text) {
+  return String(text || '')
+    .replace(/\[\[T(\d+)\]\]/g, '<b$1>')
+    .replace(/\[\[\/T(\d+)\]\]/g, '</b$1>')
+    .replace(/\[\[V(\d+)\]\]/g, '<v$1/>');
+}
+
+function decodePlaceholdersFromMt(text) {
+  return String(text || '')
+    .replace(/<\s*b(\d+)\s*>/gi, '[[T$1]]')
+    .replace(/<\s*\/\s*b(\d+)\s*>/gi, '[[/T$1]]')
+    .replace(/<\s*v(\d+)\s*\/?\s*>/gi, '[[V$1]]')
+    .replace(/<\s*\/\s*v(\d+)\s*>/gi, '');
+}
+
+function splitForChunkLimit(text, maxChars = 420) {
+  if (text.length <= maxChars) return [text];
+  const sentences = text.match(/[^.!?\n]+(?:[.!?]+["»”)]*|\n+|$)/g) || [text];
+  const chunks = [];
+  let current = '';
+  for (const s of sentences) {
+    if ((current + s).length <= maxChars) {
+      current += s;
+    } else {
+      if (current) chunks.push(current);
+      if (s.length <= maxChars) {
+        current = s;
+      } else {
+        // Split very long sentence on spaces without breaking <b#> tags
+        const words = s.split(/(\s+)/);
+        let piece = '';
+        for (const w of words) {
+          if ((piece + w).length > maxChars && piece) {
+            chunks.push(piece);
+            piece = w;
+          } else {
+            piece += w;
+          }
+        }
+        current = piece;
+      }
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+/**
+ * Free no-API-key neural Spanish/other -> Basque translation via MyMemory API (CORS enabled).
+ * Combines exact glossary hits, XML inline-tag protection (<b#>, <v#/>), sentence chunking,
+ * and euskaraz v2.0 post-editing.
+ */
+async function translateWithFreeMyMemory(text, config, promptCtx) {
+  const trimmed = text.trim();
+  if (!trimmed) return { text, confidence: 1.0 };
+
+  // 1. Keep protected brands untouched
+  const brands = promptCtx.protectedBrands || [];
+  if (brands.some((b) => b.toLowerCase() === trimmed.toLowerCase())) {
+    return { text, confidence: 1.0 };
+  }
+
+  // 2. Exact glossary hit (100% official Basque terminology without even spending quota)
+  const glossaryEntries = promptCtx.glossary?.entries || [];
+  const exactGloss = glossaryEntries.find((e) => e.source.toLowerCase() === trimmed.toLowerCase());
+  if (exactGloss) {
+    let out = exactGloss.target;
+    if (/^[A-ZÁÉÍÓÚÑ]/.test(trimmed)) {
+      out = out.charAt(0).toUpperCase() + out.slice(1);
+    }
+    return { text: preserveLeadingTrailingWhitespace(text, out), confidence: 0.94 };
+  }
+
+  const src = (config.sourceLang || 'es').slice(0, 2).toLowerCase();
+  const encoded = encodePlaceholdersForMt(trimmed);
+  const chunks = splitForChunkLimit(encoded, 420);
+  const translatedChunks = [];
+  let minMatch = 0.85;
+
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = chunks[i];
+    const params = new URLSearchParams({
+      q: chunk,
+      langpair: `${src}|eu`
+    });
+    if (config.contactEmail) {
+      params.set('de', config.contactEmail);
+    }
+    const url = `https://api.mymemory.translated.net/get?${params.toString()}`;
+    const res = await fetchWithRetry(url, { method: 'GET' }, { maxRetries: 2, baseDelayMs: 600, timeoutMs: 25000 });
+    const data = await res.json();
+
+    if (data?.quotaFinished) {
+      throw new Error(
+        'Se alcanzó el límite diario gratuito del motor sin API (MyMemory). Añade un correo de contacto en Vista avanzada para ampliar a 50.000 caracteres/día o introduce una clave API.'
+      );
+    }
+
+    const translated = data?.responseData?.translatedText;
+    if (!translated || data?.responseStatus >= 400) {
+      throw new Error(data?.responseDetails || 'El motor gratuito sin API no devolvió una traducción válida.');
+    }
+
+    translatedChunks.push(decodePlaceholdersFromMt(translated));
+    const m = Number(data?.responseData?.match);
+    if (Number.isFinite(m) && m > 0) {
+      minMatch = Math.min(minMatch, Math.max(0.72, Math.min(0.92, m)));
+    }
+
+    if (i < chunks.length - 1) {
+      await sleep(120);
+    }
+  }
+
+  const joined = translatedChunks.join('');
+  return {
+    text: preserveLeadingTrailingWhitespace(text, joined),
+    confidence: Number(minMatch.toFixed(2))
+  };
+}
+
 export async function runProviderTranslation(providerName, text, config = {}, promptCtx = {}) {
   switch (providerName) {
+    case 'free':
+      return translateWithFreeMyMemory(text, config, promptCtx);
     case 'itzuli':
       return translateWithItzuli(text, config);
     case 'elia':

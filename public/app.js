@@ -129,21 +129,27 @@ function createServerBackend() {
 }
 
 async function initBackend() {
-  try {
-    const res = await fetch('/api/health', { headers: { Accept: 'application/json' } });
-    const ct = res.headers.get('content-type') || '';
-    if (res.ok && ct.includes('application/json')) {
-      const data = await res.json();
-      if (data?.ok) {
-        state.backend = createServerBackend();
-        return data;
+  const isStaticHost =
+    location.protocol === 'file:' ||
+    location.hostname.endsWith('.github.io');
+
+  if (!isStaticHost) {
+    try {
+      const res = await fetch('/api/health', { headers: { Accept: 'application/json' } });
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('application/json')) {
+        const data = await res.json();
+        if (data?.ok) {
+          state.backend = createServerBackend();
+          return data;
+        }
       }
+    } catch {
+      // Fallback to browser engine
     }
-  } catch {
-    // Static hosting (GitHub Pages)
   }
 
-  const mod = await import('./browser-engine.js');
+  const mod = await import('./browser-engine.js?v=3');
   state.backend = mod.createBrowserClient();
   return state.backend.getHealth();
 }
@@ -225,7 +231,7 @@ function syncEngineAdvancedToSimple() {
 
 function updateSimpleCredentialVisibility() {
   const engine = $('simple-engine').value;
-  const needsAuth = engine !== 'demo';
+  const needsAuth = engine !== 'free' && engine !== 'demo';
   $('simple-api-key-wrap').classList.toggle('hidden', !needsAuth);
   $('simple-api-id-wrap').classList.toggle('hidden', engine !== 'elia');
 }
@@ -233,7 +239,7 @@ function updateSimpleCredentialVisibility() {
 function updateCredentialVisibility(prefix) {
   const engine = $(`${prefix}-engine`).value;
   const wrap = $(`${prefix}-credentials`);
-  const needsAuth = engine !== 'demo' && engine !== 'none';
+  const needsAuth = engine !== 'free' && engine !== 'demo' && engine !== 'none';
   wrap.classList.toggle('hidden', !needsAuth);
   $(`${prefix}-api-id-wrap`).classList.toggle('hidden', engine !== 'elia');
   const isLlm = engine === 'openai' || engine === 'gemini' || engine === 'anthropic';

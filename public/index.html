@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>elpx-euskaraz · Traductor de eXeLearning 4.0+ al euskara batua</title>
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=3" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">Saltar al contenido principal</a>
@@ -88,7 +88,8 @@
           <div class="field">
             <label for="simple-engine">Motor de traducción</label>
             <select id="simple-engine">
-              <option value="demo">Demo rápida sin clave API (glosario + euskara batua)</option>
+              <option value="free">Traductor gratuito sin clave API (MyMemory Neuronal + Glosario euskaraz)</option>
+              <option value="demo">Demo instantánea sin internet (solo muestra)</option>
               <option value="gemini">Google Gemini (con tu clave API)</option>
               <option value="openai">OpenAI / compatible (con tu clave API)</option>
               <option value="anthropic">Anthropic Claude (con tu clave API)</option>
@@ -221,7 +222,8 @@
             <div class="field">
               <label for="primary-engine">Proveedor principal</label>
               <select id="primary-engine">
-                <option value="demo">Modo demostración local (sin API key · glosario + euskara batua)</option>
+                <option value="free">Traductor gratuito sin clave API (MyMemory Neuronal + Glosario euskaraz)</option>
+                <option value="demo">Demo instantánea sin internet (solo muestra)</option>
                 <option value="itzuli">Itzuli (Gobierno Vasco / Vicomtech API)</option>
                 <option value="elia">Elia (Elhuyar API)</option>
                 <option value="openai">OpenAI o endpoint compatible (LLM)</option>
@@ -258,6 +260,7 @@
               <label for="contrast-engine">Segundo motor para detectar discrepancias</label>
               <select id="contrast-engine">
                 <option value="none">Ninguno (solo motor principal + glosarios + QA)</option>
+                <option value="free">MyMemory Neuronal sin API (contraste gratuito)</option>
                 <option value="demo">Contraste demostración (prueba detección de variantes)</option>
                 <option value="elia">Elia (Elhuyar API)</option>
                 <option value="itzuli">Itzuli (Gobierno Vasco API)</option>
@@ -451,6 +454,6 @@
     </div>
   </footer>
 
-  <script src="./app.js" type="module"></script>
+  <script src="./app.js?v=3" type="module"></script>
 </body>
 </html>

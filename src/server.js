@@ -226,13 +226,15 @@ export function createApp({ rootDir = ROOT_DIR, cachePath = path.join(ROOT_DIR, 
       apiKey: body.primaryApiKey || '',
       apiId: body.primaryApiId || '',
       model: body.primaryModel || '',
-      endpoint: body.primaryEndpoint || ''
+      endpoint: body.primaryEndpoint || '',
+      contactEmail: body.contactEmail || ''
     };
     const contrastConfig = {
       apiKey: body.contrastApiKey || '',
       apiId: body.contrastApiId || '',
       model: body.contrastModel || '',
-      endpoint: body.contrastEndpoint || ''
+      endpoint: body.contrastEndpoint || '',
+      contactEmail: body.contactEmail || ''
     };
 
     project.status = 'translating';

@@ -113,6 +113,14 @@ export function applyEuskarazPostEdit(sourceText, translatedText, glossary) {
     out = out.replace(/\bmikrokontroladore(a|ak|en|ek)?\b/gi, (_, suffix = '') => `mikrokontrolagailu${suffix}`);
     appliedFixes.push('Corrección terminológica: mikrokontroladore → mikrokontrolagailu (Euskalterm).');
   }
+  if (/\brobotika hezitzaile(a|ak|aren)?\b/i.test(out)) {
+    out = out.replace(/\brobotika hezitzaile(a|ak|aren)?\b/gi, (_, suffix = '') => `hezkuntza-robotik${suffix || 'a'}`);
+    appliedFixes.push('Unificación estudio comparativo: robotika hezitzaile → hezkuntza-robotika (Adimengunea).');
+  }
+  if (/\brobot hezitzaile(a|ak|aren)?\b/i.test(out)) {
+    out = out.replace(/\brobot hezitzaile(a|ak|aren)?\b/gi, (_, suffix = '') => `hezkuntza-robot${suffix || 'a'}`);
+    appliedFixes.push('Unificación estudio comparativo: robot hezitzaile → hezkuntza-robot (Adimengunea).');
+  }
 
   return { text: out, appliedFixes };
 }

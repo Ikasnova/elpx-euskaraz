@@ -326,3 +326,43 @@ test('5. Motor estático cliente (GitHub Pages): flujo completo sin servidor bac
   }
 });
 
+test('6. Motor gratuito sin API (MyMemory): mapeo de marcadores inline <b#>/<v#/> y post-edición euskaraz', async () => {
+  const { runProviderTranslation } = await import('../src/translation/providers.js');
+  const { applyEuskarazPostEdit } = await import('../src/translation/qa-engine.js');
+  const glossary = await loadProjectGlossaries(ROOT_DIR);
+
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const q = new URL(String(url)).searchParams.get('q');
+    assert.equal(q, 'En este <b0>entorno de aprendizaje</b0> usamos <b1>Arduino</b1>.<v2/>');
+    return new Response(
+      JSON.stringify({
+        responseStatus: 200,
+        quotaFinished: false,
+        responseData: {
+          translatedText: '<b0>Ikaskuntza-ingurune</b0> honetan <b1>Arduino</b1> eta robot hezitzailea erabiltzen ditugu.<v2/>',
+          match: 0.88
+        }
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  try {
+    const res = await runProviderTranslation(
+      'free',
+      'En este [[T0]]entorno de aprendizaje[[/T0]] usamos [[T1]]Arduino[[/T1]].[[V2]]',
+      { sourceLang: 'es' },
+      { glossary, protectedBrands: glossary.protectedBrands }
+    );
+    assert.equal(
+      res.text,
+      '[[T0]]Ikaskuntza-ingurune[[/T0]] honetan [[T1]]Arduino[[/T1]] eta robot hezitzailea erabiltzen ditugu.[[V2]]'
+    );
+    const post = applyEuskarazPostEdit('robot educativo', res.text, glossary);
+    assert.match(post.text, /hezkuntza-robota/);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+

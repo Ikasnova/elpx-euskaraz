@@ -268,14 +268,16 @@ export function createBrowserClient() {
             apiKey: payload.primaryApiKey || '',
             apiId: payload.primaryApiId || '',
             model: payload.primaryModel || '',
-            endpoint: payload.primaryEndpoint || ''
+            endpoint: payload.primaryEndpoint || '',
+            contactEmail: payload.contactEmail || ''
           },
           contrastEngine: currentProject.translationConfig.contrastEngine,
           contrastConfig: {
             apiKey: payload.contrastApiKey || '',
             apiId: payload.contrastApiId || '',
             model: payload.contrastModel || '',
-            endpoint: payload.contrastEndpoint || ''
+            endpoint: payload.contrastEndpoint || '',
+            contactEmail: payload.contactEmail || ''
           },
           useCache: currentProject.translationConfig.useCache
         },
