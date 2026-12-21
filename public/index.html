@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>elpx-euskaraz · Traductor de eXeLearning 4.0+ al euskara batua</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Saltar al contenido principal</a>
+
+  <header class="app-header">
+    <div class="container header-inner">
+      <div>
+        <p class="eyebrow">Skill <code>euskaraz</code> v2.0 · eXeLearning 4.0+ (ODE 2.0)</p>
+        <h1>Traductor de proyectos <code>.elpx</code> al euskara batua</h1>
+        <p class="subtitle">
+          Modifica únicamente el texto visible y atributos accesibles. Conserva intactos páginas, estilos,
+          imágenes, enlaces, código y fórmulas byte a byte.
+        </p>
+      </div>
+      <div class="header-meta" aria-label="Estado del sistema">
+        <span id="cache-badge" class="badge badge-neutral">Caché local: cargando…</span>
+      </div>
+    </div>
+  </header>
+
+  <nav class="stepper-nav" aria-label="Pasos del proceso de traducción">
+    <ol class="container stepper-list">
+      <li><a href="#paso-1" class="step-pill is-active" data-step="1">1. Subir .elpx</a></li>
+      <li><a href="#paso-2" class="step-pill" data-step="2">2. Motor y glosario</a></li>
+      <li><a href="#paso-3" class="step-pill" data-step="3">3. Traducir</a></li>
+      <li><a href="#paso-4" class="step-pill" data-step="4">4. Revisar lado a lado</a></li>
+      <li><a href="#paso-5" class="step-pill" data-step="5">5. Exportar e informes</a></li>
+    </ol>
+  </nav>
+
+  <div class="container">
+    <div id="global-alert" class="alert hidden" role="alert"></div>
+    <div id="sr-status" class="sr-only" role="status" aria-live="polite"></div>
+  </div>
+
+  <main id="main-content" class="container main-stack">
+    <!-- PASO 1 -->
+    <section id="paso-1" class="card" aria-labelledby="titulo-paso-1">
+      <div class="section-head">
+        <h2 id="titulo-paso-1">1. Subir archivo <code>.elpx</code> (eXeLearning 4.0+)</h2>
+        <button type="button" id="btn-load-sample" class="btn btn-secondary">
+          Cargar .elpx de muestra (robótica)
+        </button>
+      </div>
+
+      <div id="dropzone" class="dropzone" tabindex="0" role="region" aria-label="Zona para arrastrar o seleccionar un archivo .elpx">
+        <p class="dropzone-title">Arrastra aquí tu archivo <code>.elpx</code> o selecciónalo desde tu equipo</p>
+        <p id="upload-help" class="help-text">
+          Formato admitido: <code>.elpx</code> de eXeLearning 4.0 o superior (máximo 100 MB). Los archivos antiguos <code>.elp</code> (2.x) se rechazan automáticamente.
+        </p>
+        <div class="dropzone-actions">
+          <label for="elpx-file-input" class="btn btn-primary">Seleccionar archivo .elpx</label>
+          <input id="elpx-file-input" type="file" accept=".elpx" class="sr-only" aria-describedby="upload-help" />
+        </div>
+        <div class="checkbox-row">
+          <input id="chk-translate-author" type="checkbox" />
+          <label for="chk-translate-author">Traducir también el metadato de autor (<code>pp_author</code>, solo si es institucional)</label>
+        </div>
+      </div>
+
+      <div id="inspection-panel" class="inspection-panel hidden" aria-live="polite">
+        <h3>Estructura detectada en el paquete</h3>
+        <div id="inspection-metrics" class="metrics-grid"></div>
+        <div class="two-col">
+          <div>
+            <h4>Árbol de páginas (jerarquía y orden originales)</h4>
+            <div id="page-tree-view" class="tree-box"></div>
+          </div>
+          <div>
+            <h4>Inventario de archivos e iDevices</h4>
+            <div id="files-summary-view" class="info-box"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PASO 2 -->
+    <section id="paso-2" class="card" aria-labelledby="titulo-paso-2">
+      <div class="section-head">
+        <h2 id="titulo-paso-2">2. Motor de traducción, contraste y glosarios</h2>
+        <button type="button" id="btn-clear-keys" class="btn btn-ghost">Borrar claves locales</button>
+      </div>
+
+      <p class="privacy-note">
+        <strong>Privacidad local:</strong> las claves de API se guardan únicamente en el navegador local (<code>localStorage</code>) si marcas la opción correspondiente y nunca se escriben en registros, informes ni en el archivo <code>.elpx</code>.
+      </p>
+
+      <div class="form-grid">
+        <fieldset class="fieldset">
+          <legend>Motor principal (borrador)</legend>
+          <div class="field">
+            <label for="primary-engine">Proveedor principal</label>
+            <select id="primary-engine">
+              <option value="demo">Modo demostración local (sin API key · glosario + euskara batua)</option>
+              <option value="itzuli">Itzuli (Gobierno Vasco / Vicomtech API)</option>
+              <option value="elia">Elia (Elhuyar API)</option>
+              <option value="openai">OpenAI o endpoint compatible (LLM)</option>
+              <option value="gemini">Google Gemini (LLM)</option>
+              <option value="anthropic">Anthropic Claude (LLM)</option>
+            </select>
+          </div>
+          <div id="primary-credentials" class="credentials-group hidden">
+            <div class="field" id="primary-api-id-wrap">
+              <label for="primary-api-id">API ID (Elia)</label>
+              <input id="primary-api-id" type="text" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="primary-api-key">Clave API</label>
+              <div class="input-with-btn">
+                <input id="primary-api-key" type="password" autocomplete="off" />
+                <button type="button" class="btn btn-small btn-ghost toggle-secret" data-target="primary-api-key" aria-pressed="false">Mostrar</button>
+              </div>
+            </div>
+            <div class="field" id="primary-model-wrap">
+              <label for="primary-model">Modelo (opcional)</label>
+              <input id="primary-model" type="text" placeholder="Ej. gpt-4o-mini, gemini-2.5-flash" />
+            </div>
+            <div class="field">
+              <label for="primary-endpoint">URL de endpoint personalizada (opcional)</label>
+              <input id="primary-endpoint" type="url" placeholder="Dejar vacío para usar la oficial" />
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset class="fieldset">
+          <legend>Motor de contraste (opcional)</legend>
+          <div class="field">
+            <label for="contrast-engine">Segundo motor para detectar discrepancias</label>
+            <select id="contrast-engine">
+              <option value="none">Ninguno (solo motor principal + glosarios + QA)</option>
+              <option value="demo">Contraste demostración (prueba detección de variantes)</option>
+              <option value="elia">Elia (Elhuyar API)</option>
+              <option value="itzuli">Itzuli (Gobierno Vasco API)</option>
+              <option value="openai">OpenAI o compatible (contraste + arbitraje LLM)</option>
+              <option value="gemini">Google Gemini (contraste + arbitraje LLM)</option>
+              <option value="anthropic">Anthropic Claude (contraste + arbitraje LLM)</option>
+            </select>
+          </div>
+          <div id="contrast-credentials" class="credentials-group hidden">
+            <div class="field" id="contrast-api-id-wrap">
+              <label for="contrast-api-id">API ID de contraste (Elia)</label>
+              <input id="contrast-api-id" type="text" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="contrast-api-key">Clave API de contraste</label>
+              <div class="input-with-btn">
+                <input id="contrast-api-key" type="password" autocomplete="off" />
+                <button type="button" class="btn btn-small btn-ghost toggle-secret" data-target="contrast-api-key" aria-pressed="false">Mostrar</button>
+              </div>
+            </div>
+            <div class="field" id="contrast-model-wrap">
+              <label for="contrast-model">Modelo de contraste (opcional)</label>
+              <input id="contrast-model" type="text" placeholder="Ej. gpt-4o-mini, gemini-2.5-flash" />
+            </div>
+            <div class="field">
+              <label for="contrast-endpoint">URL de endpoint de contraste (opcional)</label>
+              <input id="contrast-endpoint" type="url" placeholder="Dejar vacío para usar la oficial" />
+            </div>
+          </div>
+        </fieldset>
+      </div>
+
+      <div class="options-row">
+        <div class="field">
+          <label for="source-lang">Idioma de origen</label>
+          <select id="source-lang">
+            <option value="es">Castellano (es)</option>
+            <option value="en">Inglés (en)</option>
+            <option value="fr">Francés (fr)</option>
+            <option value="ca">Catalán (ca)</option>
+            <option value="gl">Gallego (gl)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="register-select">Registro lingüístico (Sección 8 de la skill)</label>
+          <select id="register-select">
+            <option value="educativo">Educativo claro (Hezkuntza Saila / IkasLab)</option>
+            <option value="tecnico">Técnico y robótica preciso (Euskalterm / Elhuyar ZT)</option>
+            <option value="administrativo">Administrativo / legal formal (IVAP)</option>
+            <option value="divulgativo">Divulgativo natural</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="custom-glossary-input">Glosario adicional opcional (.md, .csv, .tsv, .json)</label>
+          <input id="custom-glossary-input" type="file" accept=".md,.csv,.tsv,.json" />
+          <span id="custom-glossary-status" class="help-text">Se aplican siempre <code>references/glosario.md</code> y <code>references/estudio-comparativo-robotika.md</code>.</span>
+        </div>
+      </div>
+
+      <div class="toggles-bar">
+        <label class="inline-check">
+          <input id="chk-use-cache" type="checkbox" checked />
+          Usar caché local de traducciones (permite reanudar sin repetir llamadas)
+        </label>
+        <label class="inline-check">
+          <input id="chk-remember-keys" type="checkbox" />
+          Recordar claves API solo en este navegador (<code>localStorage</code>)
+        </label>
+        <button type="button" id="btn-clear-cache" class="btn btn-small btn-ghost">Vaciar caché</button>
+      </div>
+
+      <details class="glossary-editor">
+        <summary>Ver o editar los glosarios obligatorios de la skill (<code>references/glosario.md</code> y <code>references/estudio-comparativo-robotika.md</code>)</summary>
+        <div class="two-col editor-pad">
+          <div class="field">
+            <label for="edit-glosario-md"><code>references/glosario.md</code></label>
+            <textarea id="edit-glosario-md" rows="10"></textarea>
+          </div>
+          <div class="field">
+            <label for="edit-robotika-md"><code>references/estudio-comparativo-robotika.md</code></label>
+            <textarea id="edit-robotika-md" rows="10"></textarea>
+          </div>
+        </div>
+        <div class="editor-actions">
+          <button type="button" id="btn-save-glossaries" class="btn btn-secondary">Guardar cambios en los archivos de glosario</button>
+          <span id="glossary-save-msg" class="help-text" aria-live="polite"></span>
+        </div>
+      </details>
+    </section>
+
+    <!-- PASO 3 -->
+    <section id="paso-3" class="card" aria-labelledby="titulo-paso-3">
+      <div class="section-head">
+        <h2 id="titulo-paso-3">3. Ejecutar traducción por páginas</h2>
+        <button type="button" id="btn-start-translate" class="btn btn-primary" disabled>
+          Traducir proyecto al euskara batua
+        </button>
+      </div>
+
+      <div class="progress-wrapper">
+        <div class="progress-label-row">
+          <span id="progress-label">Sube un proyecto <code>.elpx</code> para comenzar.</span>
+          <span id="progress-pct">0%</span>
+        </div>
+        <div id="global-progressbar" class="progressbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Progreso total de traducción">
+          <div id="global-progressbar-fill" class="progressbar-fill" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <div id="page-progress-list" class="page-progress-grid" aria-live="polite"></div>
+    </section>
+
+    <!-- PASO 4 -->
+    <section id="paso-4" class="card" aria-labelledby="titulo-paso-4">
+      <div class="section-head">
+        <h2 id="titulo-paso-4">4. Vista previa lado a lado y edición manual</h2>
+        <div class="filter-bar">
+          <label for="segment-filter" class="sr-only">Filtrar segmentos</label>
+          <select id="segment-filter">
+            <option value="all">Todos los segmentos</option>
+            <option value="review">Solo revisión / baja confianza</option>
+            <option value="discrepancy">Solo discrepancias entre motores</option>
+            <option value="edited">Solo editados manualmente</option>
+          </select>
+          <label for="segment-search" class="sr-only">Buscar texto</label>
+          <input id="segment-search" type="search" placeholder="Buscar texto original o euskera…" />
+        </div>
+      </div>
+
+      <p class="help-text">
+        Puedes modificar cualquier segmento antes de exportar. Los marcadores de etiquetas inline (<code>[[T0]]…[[/T0]]</code>, <code>[[V1]]</code>) protegen negritas, enlaces, código y fórmulas: consérvalos intactos al editar.
+      </p>
+
+      <div class="preview-layout">
+        <aside class="page-sidebar" aria-label="Filtro por página del proyecto">
+          <h3>Páginas</h3>
+          <ul id="preview-page-list" class="page-nav-list">
+            <li class="empty-msg">Sin proyecto cargado.</li>
+          </ul>
+        </aside>
+        <div id="segments-container" class="segments-list" aria-live="polite">
+          <p class="empty-msg">Cuando traduzcas un proyecto, aquí aparecerá la vista previa lado a lado (Original / Euskara batua).</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- PASO 5 -->
+    <section id="paso-5" class="card" aria-labelledby="titulo-paso-5">
+      <div class="section-head">
+        <h2 id="titulo-paso-5">5. Validar integridad y descargar resultados</h2>
+        <button type="button" id="btn-export" class="btn btn-primary" disabled>
+          Validar y generar .elpx traducido e informes
+        </button>
+      </div>
+
+      <div id="export-results" class="hidden">
+        <div id="validation-banner" class="alert"></div>
+
+        <div class="download-row">
+          <a id="dl-elpx" class="btn btn-primary" href="#" download>Descargar proyecto traducido (.elpx)</a>
+          <a id="dl-report-translation" class="btn btn-secondary" href="#" download>Descargar informe-traduccion.md</a>
+          <a id="dl-report-integrity" class="btn btn-secondary" href="#" download>Descargar informe-integridad.md</a>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="Vista previa de informes">
+          <button type="button" id="tab-integrity" class="tab-btn is-active" role="tab" aria-selected="true" aria-controls="panel-integrity">
+            Informe de integridad
+          </button>
+          <button type="button" id="tab-translation" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-translation">
+            Informe de traducción y dudas
+          </button>
+        </div>
+
+        <div id="panel-integrity" class="tab-panel" role="tabpanel" aria-labelledby="tab-integrity">
+          <pre id="integrity-report-preview" class="report-pre"></pre>
+        </div>
+        <div id="panel-translation" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-translation">
+          <pre id="translation-report-preview" class="report-pre"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <div class="container">
+      <p>
+        Aplicación local conforme a la skill <strong>euskaraz v2.0</strong> (Euskaltzaindia · Euskalterm · Adimengunea · Digigunea/IkasLab · Itzuli · Elia).
+        Accesibilidad WCAG 2.1 AA.
+      </p>
+    </div>
+  </footer>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

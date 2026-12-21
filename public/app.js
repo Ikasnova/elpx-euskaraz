@@ -1,0 +1,642 @@
+const STORAGE_KEY = 'elpx_euskaraz_local_keys_v1';
+
+const state = {
+  project: null,
+  segments: [],
+  selectedPageId: 'all',
+  filterMode: 'all',
+  searchQuery: '',
+  eventSource: null
+};
+
+const $ = (id) => document.getElementById(id);
+
+function announce(msg) {
+  const el = $('sr-status');
+  el.textContent = '';
+  setTimeout(() => {
+    el.textContent = msg;
+  }, 50);
+}
+
+function showAlert(message, kind = 'error') {
+  const box = $('global-alert');
+  box.textContent = message;
+  box.className = `alert alert-${kind}`;
+  announce(message);
+}
+
+function clearAlert() {
+  const box = $('global-alert');
+  box.className = 'alert hidden';
+  box.textContent = '';
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function setActiveStep(stepNum) {
+  document.querySelectorAll('.step-pill').forEach((pill) => {
+    pill.classList.toggle('is-active', Number(pill.dataset.step) === stepNum);
+  });
+}
+
+async function loadHealth() {
+  try {
+    const res = await fetch('/api/health');
+    const data = await res.json();
+    $('cache-badge').textContent = `Caché local: ${data.cacheEntries} segmentos`;
+  } catch {
+    $('cache-badge').textContent = 'Sin conexión con el servidor local';
+  }
+}
+
+async function loadReferenceGlossaries() {
+  try {
+    const res = await fetch('/api/glossaries');
+    const data = await res.json();
+    $('edit-glosario-md').value = data.glosarioMd || '';
+    $('edit-robotika-md').value = data.robotikaMd || '';
+  } catch {
+    // non-fatal
+  }
+}
+
+function updateCredentialVisibility(prefix) {
+  const engine = $(`${prefix}-engine`).value;
+  const wrap = $(`${prefix}-credentials`);
+  const needsAuth = engine !== 'demo' && engine !== 'none';
+  wrap.classList.toggle('hidden', !needsAuth);
+  $(`${prefix}-api-id-wrap`).classList.toggle('hidden', engine !== 'elia');
+  const isLlm = engine === 'openai' || engine === 'gemini' || engine === 'anthropic';
+  $(`${prefix}-model-wrap`).classList.toggle('hidden', !isLlm);
+}
+
+function restoreLocalKeys() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    $('chk-remember-keys').checked = true;
+    for (const field of [
+      'primary-engine', 'primary-api-id', 'primary-api-key', 'primary-model', 'primary-endpoint',
+      'contrast-engine', 'contrast-api-id', 'contrast-api-key', 'contrast-model', 'contrast-endpoint'
+    ]) {
+      if (saved[field] !== undefined && $(field)) {
+        $(field).value = saved[field];
+      }
+    }
+  } catch {
+    // ignore corrupted localStorage
+  }
+}
+
+function persistLocalKeysIfAllowed() {
+  if (!$('chk-remember-keys').checked) {
+    localStorage.removeItem(STORAGE_KEY);
+    return;
+  }
+  const payload = {};
+  for (const field of [
+    'primary-engine', 'primary-api-id', 'primary-api-key', 'primary-model', 'primary-endpoint',
+    'contrast-engine', 'contrast-api-id', 'contrast-api-key', 'contrast-model', 'contrast-endpoint'
+  ]) {
+    payload[field] = $(field).value;
+  }
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+}
+
+function renderPageTreeHtml(nodes) {
+  if (!nodes || !nodes.length) return '<p>Sin páginas detectadas.</p>';
+  const items = nodes
+    .map((n) => {
+      const types = n.idevices?.map((i) => i.ideviceType).join(', ') || 'sin iDevices';
+      const childrenHtml = n.children?.length ? renderPageTreeHtml(n.children) : '';
+      return `<li><strong>${escapeHtml(n.pageName)}</strong> <span class="help-text">(${n.idevices?.length || 0} iDevices: ${escapeHtml(types)})</span>${childrenHtml}</li>`;
+    })
+    .join('');
+  return `<ul>${items}</ul>`;
+}
+
+function renderProjectInspection(project) {
+  state.project = project;
+  $('inspection-panel').classList.remove('hidden');
+  $('btn-start-translate').disabled = false;
+  $('btn-export').disabled = false;
+
+  const fs = project.filesSummary;
+  $('inspection-metrics').innerHTML = `
+    <div class="metric-card"><span class="metric-val">${escapeHtml(project.exeLearningVersion)}</span><span class="metric-label">eXeLearning (ODE ${escapeHtml(project.odeVersion)})</span></div>
+    <div class="metric-card"><span class="metric-val">${project.pages.length}</span><span class="metric-label">Páginas en jerarquía</span></div>
+    <div class="metric-card"><span class="metric-val">${Object.values(project.ideviceCounts).reduce((a, b) => a + b, 0)}</span><span class="metric-label">iDevices totales</span></div>
+    <div class="metric-card"><span class="metric-val">${project.totalSegments}</span><span class="metric-label">Segmentos traducibles</span></div>
+    <div class="metric-card"><span class="metric-val">${fs.binaryResources.length + fs.styleAndScriptFiles.length}</span><span class="metric-label">Recursos/CSS intactos</span></div>
+  `;
+
+  $('page-tree-view').innerHTML = renderPageTreeHtml(project.pageTree);
+
+  const idevList = Object.entries(project.ideviceCounts)
+    .map(([k, v]) => `<code>${escapeHtml(k)}</code> (${v})`)
+    .join(' · ');
+
+  $('files-summary-view').innerHTML = `
+    <p><strong>Archivo:</strong> <code>${escapeHtml(project.filename)}</code></p>
+    <p><strong>Título:</strong> ${escapeHtml(project.properties.pp_title || '(sin título)')}</p>
+    <p><strong>Idioma origen (<code>pp_lang</code>):</strong> <code>${escapeHtml(project.sourceLang)}</code> → se actualizará a <code>eu</code></p>
+    <p><strong>iDevices:</strong> ${idevList || 'Ninguno'}</p>
+    <p><strong>Traducibles:</strong> ${fs.translatableFiles.map((f) => `<code>${escapeHtml(f)}</code>`).join(', ')}</p>
+    <p><strong>Binarios sin tocar (${fs.binaryResources.length}):</strong> ${fs.binaryResources.map((f) => `<code>${escapeHtml(f)}</code>`).join(', ') || 'ninguno'}</p>
+    <p><strong>Temas / CSS / JS sin tocar (${fs.styleAndScriptFiles.length}):</strong> ${fs.styleAndScriptFiles.map((f) => `<code>${escapeHtml(f)}</code>`).join(', ') || 'ninguno'}</p>
+  `;
+
+  if (project.sourceLang && ['es', 'en', 'fr', 'ca', 'gl'].includes(project.sourceLang.slice(0, 2))) {
+    $('source-lang').value = project.sourceLang.slice(0, 2);
+  }
+
+  renderProgress(project.progress);
+  $('export-results').classList.add('hidden');
+  setActiveStep(2);
+  announce(`Proyecto ${project.filename} analizado correctamente: ${project.pages.length} páginas y ${project.totalSegments} segmentos.`);
+}
+
+async function handleElpxUpload(file) {
+  if (!file) return;
+  clearAlert();
+  const form = new FormData();
+  form.append('file', file);
+  form.append('translateAuthor', String($('chk-translate-author').checked));
+
+  try {
+    const res = await fetch('/api/projects/upload', { method: 'POST', body: form });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Error al analizar el archivo .elpx.');
+    renderProjectInspection(data);
+    await loadSegments();
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+}
+
+async function handleLoadSample() {
+  clearAlert();
+  try {
+    const res = await fetch('/api/projects/load-sample', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'No se pudo cargar la muestra.');
+    renderProjectInspection(data);
+    await loadSegments();
+    showAlert('Proyecto de muestra robotika-demo.elpx cargado. Pulsa "Traducir proyecto al euskara batua" en el paso 3.', 'success');
+  } catch (err) {
+    showAlert(err.message, 'error');
+  }
+}
+
+function renderProgress(progress) {
+  if (!progress) return;
+  const pct = progress.total ? Math.round((progress.completed / progress.total) * 100) : 0;
+  $('progress-label').textContent = `Progreso global: ${progress.completed} / ${progress.total} segmentos`;
+  $('progress-pct').textContent = `${pct}%`;
+  $('global-progressbar').setAttribute('aria-valuenow', String(pct));
+  $('global-progressbar-fill').style.width = `${pct}%`;
+
+  const pages = Object.values(progress.pages || {});
+  $('page-progress-list').innerHTML = pages
+    .map((p) => {
+      const ppct = p.total ? Math.round((p.completed / p.total) * 100) : 0;
+      return `
+        <div class="page-prog-card">
+          <div class="page-prog-head">
+            <span>${escapeHtml(p.pageName)}</span>
+            <span>${p.completed}/${p.total} (${ppct}%)</span>
+          </div>
+          <div class="page-prog-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${ppct}" aria-label="Progreso en ${escapeHtml(p.pageName)}">
+            <div class="page-prog-fill" style="width:${ppct}%"></div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+async function startTranslation() {
+  if (!state.project) return;
+  clearAlert();
+  persistLocalKeysIfAllowed();
+
+  const btn = $('btn-start-translate');
+  btn.disabled = true;
+  setActiveStep(3);
+
+  const payload = {
+    primaryEngine: $('primary-engine').value,
+    primaryApiKey: $('primary-api-key').value.trim(),
+    primaryApiId: $('primary-api-id').value.trim(),
+    primaryModel: $('primary-model').value.trim(),
+    primaryEndpoint: $('primary-endpoint').value.trim(),
+    contrastEngine: $('contrast-engine').value,
+    contrastApiKey: $('contrast-api-key').value.trim(),
+    contrastApiId: $('contrast-api-id').value.trim(),
+    contrastModel: $('contrast-model').value.trim(),
+    contrastEndpoint: $('contrast-endpoint').value.trim(),
+    sourceLang: $('source-lang').value,
+    register: $('register-select').value,
+    useCache: $('chk-use-cache').checked
+  };
+
+  try {
+    const res = await fetch(`/api/projects/${state.project.id}/translate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'No se pudo iniciar la traducción.');
+
+    if (state.eventSource) state.eventSource.close();
+    const es = new EventSource(`/api/projects/${state.project.id}/progress`);
+    state.eventSource = es;
+
+    es.onmessage = async (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.progress) renderProgress(msg.progress);
+      if (msg.type === 'done') {
+        es.close();
+        state.eventSource = null;
+        btn.disabled = false;
+        await loadSegments();
+        await loadHealth();
+        setActiveStep(4);
+        showAlert(
+          `Traducción completada (${msg.stats?.completed ?? 0} segmentos; caché: ${msg.stats?.cacheHits ?? 0}, memoria del proyecto: ${msg.stats?.tmHits ?? 0}). Revisa o edita los segmentos en el paso 4 y exporta en el paso 5.`,
+          'success'
+        );
+      } else if (msg.type === 'error') {
+        es.close();
+        state.eventSource = null;
+        btn.disabled = false;
+        showAlert(`Error durante la traducción: ${msg.error}`, 'error');
+      }
+    };
+
+    es.onerror = () => {
+      es.close();
+      state.eventSource = null;
+      btn.disabled = false;
+    };
+  } catch (err) {
+    btn.disabled = false;
+    showAlert(err.message, 'error');
+  }
+}
+
+async function loadSegments() {
+  if (!state.project) return;
+  const res = await fetch(`/api/projects/${state.project.id}/segments`);
+  const data = await res.json();
+  state.segments = data.segments || [];
+  renderPreviewSidebar();
+  renderSegmentsList();
+}
+
+function renderPreviewSidebar() {
+  const ul = $('preview-page-list');
+  if (!state.segments.length) {
+    ul.innerHTML = '<li class="empty-msg">Sin segmentos.</li>';
+    return;
+  }
+
+  const counts = new Map();
+  const reviewCounts = new Map();
+  const names = new Map();
+
+  for (const s of state.segments) {
+    const pid = s.pageId || '__meta__';
+    counts.set(pid, (counts.get(pid) || 0) + 1);
+    if (s.qa?.needsReview) reviewCounts.set(pid, (reviewCounts.get(pid) || 0) + 1);
+    names.set(pid, s.pageName || pid);
+  }
+
+  const totalReview = state.segments.filter((s) => s.qa?.needsReview).length;
+  const rows = [
+    `<li>
+      <button type="button" class="page-nav-btn ${state.selectedPageId === 'all' ? 'is-active' : ''}" data-page="all">
+        <span>Todas las páginas</span>
+        <span class="badge ${totalReview ? 'badge-warn' : 'badge-neutral'}">${state.segments.length}</span>
+      </button>
+    </li>`
+  ];
+
+  for (const [pid, count] of counts.entries()) {
+    const rev = reviewCounts.get(pid) || 0;
+    rows.push(`
+      <li>
+        <button type="button" class="page-nav-btn ${state.selectedPageId === pid ? 'is-active' : ''}" data-page="${escapeHtml(pid)}">
+          <span>${escapeHtml(names.get(pid))}</span>
+          <span class="badge ${rev ? 'badge-warn' : 'badge-neutral'}" title="${rev} para revisión">${count}${rev ? ` · ⚠${rev}` : ''}</span>
+        </button>
+      </li>
+    `);
+  }
+
+  ul.innerHTML = rows.join('');
+  ul.querySelectorAll('.page-nav-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.selectedPageId = btn.dataset.page;
+      renderPreviewSidebar();
+      renderSegmentsList();
+    });
+  });
+}
+
+function renderQaBadges(qa) {
+  if (!qa) return '<span class="badge badge-neutral">Pendiente de traducir</span>';
+  const map = [
+    ['fluidez', '1. Fluidez'],
+    ['normativa', '2. Normativa'],
+    ['orden_sintaxis', '3. SOV'],
+    ['coherencia_terminologica', '4. Terminología'],
+    ['integridad_estructural', '5. Estructura'],
+    ['confianza_revision', `6. Confianza (${qa.confidence})`]
+  ];
+  return map
+    .map(([key, label]) => {
+      const ok = qa.checks?.[key] !== false;
+      return `<span class="badge ${ok ? 'badge-ok' : 'badge-warn'}">${ok ? '✓' : '⚠'} ${label}</span>`;
+    })
+    .join('');
+}
+
+function renderSegmentsList() {
+  const container = $('segments-container');
+  const q = state.searchQuery.trim().toLowerCase();
+
+  const filtered = state.segments.filter((s) => {
+    if (state.selectedPageId !== 'all' && s.pageId !== state.selectedPageId) return false;
+    if (state.filterMode === 'review' && !s.qa?.needsReview) return false;
+    if (state.filterMode === 'discrepancy' && !s.discrepancy?.significant) return false;
+    if (state.filterMode === 'edited' && !s.manuallyEdited) return false;
+    if (q) {
+      const hay = `${s.sourceText} ${s.translatedText || ''} ${s.location}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (!filtered.length) {
+    container.innerHTML = '<p class="empty-msg">No hay segmentos que coincidan con el filtro seleccionado.</p>';
+    return;
+  }
+
+  container.innerHTML = filtered
+    .map((seg) => {
+      const reviewClass = seg.qa?.needsReview ? 'needs-review' : '';
+      const discHtml = seg.discrepancy?.significant
+        ? `<div class="discrepancy-box">
+            <strong>Discrepancia detectada (similitud ${seg.discrepancy.similarity}):</strong><br/>
+            Borrador (${escapeHtml(seg.discrepancy.primaryEngine)}): ${escapeHtml(seg.discrepancy.primaryText)}<br/>
+            Contraste (${escapeHtml(seg.discrepancy.contrastEngine)}): ${escapeHtml(seg.discrepancy.contrastText)}<br/>
+            <em>${escapeHtml(seg.discrepancy.decision)}</em>
+          </div>`
+        : '';
+
+      const issuesHtml =
+        seg.qa?.issues?.length
+          ? `<p class="help-text"><strong>Avisos QA:</strong> ${seg.qa.issues.map((i) => escapeHtml(i.message)).join(' · ')}</p>`
+          : '';
+
+      const termsHtml =
+        seg.meta?.matchedTerms?.length
+          ? `<span class="badge badge-neutral">Glosario: ${escapeHtml(seg.meta.matchedTerms.join(' | '))}</span>`
+          : '';
+
+      return `
+        <article class="segment-card ${reviewClass}" data-seg-id="${escapeHtml(seg.id)}">
+          <div class="segment-meta">
+            <span><strong>${escapeHtml(seg.pageName)}</strong> · <code>${escapeHtml(seg.ideviceType)}</code> · <code>${escapeHtml(seg.location)}</code></span>
+            <span>${seg.manuallyEdited ? '<span class="badge badge-ok">Editado manualmente</span>' : ''} ${termsHtml}</span>
+          </div>
+          <div class="segment-grid">
+            <div>
+              <span class="help-text">Original (${escapeHtml(state.project?.sourceLang || 'es')})</span>
+              <div class="source-box">${escapeHtml(seg.sourceText)}</div>
+            </div>
+            <div>
+              <label for="ta-${escapeHtml(seg.id)}" class="help-text">Euskara batua (editable)</label>
+              <textarea id="ta-${escapeHtml(seg.id)}" rows="3">${escapeHtml(seg.translatedText ?? '')}</textarea>
+            </div>
+          </div>
+          <div class="qa-strip">${renderQaBadges(seg.qa)}</div>
+          ${issuesHtml}
+          ${discHtml}
+          <div class="seg-actions">
+            <span class="help-text seg-save-status" aria-live="polite"></span>
+            <button type="button" class="btn btn-small btn-secondary btn-save-seg" data-seg-id="${escapeHtml(seg.id)}">
+              Guardar edición
+            </button>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+
+  container.querySelectorAll('.btn-save-seg').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const segId = btn.dataset.segId;
+      const card = btn.closest('.segment-card');
+      const textarea = card.querySelector('textarea');
+      const statusEl = card.querySelector('.seg-save-status');
+
+      try {
+        const res = await fetch(`/api/projects/${state.project.id}/segments/${encodeURIComponent(segId)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ translatedText: textarea.value })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'No se pudo guardar el cambio.');
+
+        const idx = state.segments.findIndex((s) => s.id === segId);
+        if (idx >= 0) state.segments[idx] = data.segment;
+
+        statusEl.textContent = data.segment.qa.checks.integridad_estructural
+          ? 'Guardado y validado correctamente.'
+          : 'Guardado con aviso: revisa los marcadores [[T#]] / [[V#]].';
+        renderPreviewSidebar();
+        renderSegmentsList();
+      } catch (err) {
+        statusEl.textContent = err.message;
+      }
+    });
+  });
+}
+
+async function handleExport() {
+  if (!state.project) return;
+  clearAlert();
+  const btn = $('btn-export');
+  btn.disabled = true;
+  setActiveStep(5);
+
+  try {
+    const res = await fetch(`/api/projects/${state.project.id}/export`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Error al exportar.');
+
+    $('export-results').classList.remove('hidden');
+    const banner = $('validation-banner');
+    if (data.validation.valid) {
+      banner.className = 'alert alert-success';
+      banner.textContent = `✅ Paquete ${data.outputFilename} (${data.sizeBytes} bytes) validado sin errores: árbol de páginas, iDevices, HTML/JSON y hashes SHA-256 de recursos 100% intactos.`;
+    } else {
+      banner.className = 'alert alert-error';
+      banner.textContent = `❌ Se detectaron incidencias de integridad: ${data.validation.errors.join(' | ')}`;
+    }
+
+    $('dl-elpx').href = `/api/projects/${state.project.id}/download/elpx`;
+    $('dl-elpx').setAttribute('download', data.outputFilename);
+    $('dl-report-translation').href = `/api/projects/${state.project.id}/download/informe-traduccion`;
+    $('dl-report-integrity').href = `/api/projects/${state.project.id}/download/informe-integridad`;
+
+    $('integrity-report-preview').textContent = data.integrityReportMd;
+    $('translation-report-preview').textContent = data.translationReportMd;
+
+    announce(`Exportación completada: ${data.outputFilename}.`);
+  } catch (err) {
+    showAlert(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function wireEvents() {
+  const dropzone = $('dropzone');
+  const fileInput = $('elpx-file-input');
+
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files?.[0]) handleElpxUpload(fileInput.files[0]);
+  });
+
+  dropzone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropzone.classList.add('is-dragover');
+  });
+  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('is-dragover'));
+  dropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('is-dragover');
+    if (e.dataTransfer?.files?.[0]) handleElpxUpload(e.dataTransfer.files[0]);
+  });
+  dropzone.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      fileInput.click();
+    }
+  });
+
+  $('btn-load-sample').addEventListener('click', handleLoadSample);
+
+  $('primary-engine').addEventListener('change', () => updateCredentialVisibility('primary'));
+  $('contrast-engine').addEventListener('change', () => updateCredentialVisibility('contrast'));
+
+  document.querySelectorAll('.toggle-secret').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = $(btn.dataset.target);
+      const showing = target.type === 'text';
+      target.type = showing ? 'password' : 'text';
+      btn.setAttribute('aria-pressed', String(!showing));
+      btn.textContent = showing ? 'Mostrar' : 'Ocultar';
+    });
+  });
+
+  $('btn-clear-keys').addEventListener('click', () => {
+    localStorage.removeItem(STORAGE_KEY);
+    $('chk-remember-keys').checked = false;
+    $('primary-api-key').value = '';
+    $('primary-api-id').value = '';
+    $('contrast-api-key').value = '';
+    $('contrast-api-id').value = '';
+    showAlert('Claves API borradas del almacenamiento local del navegador.', 'success');
+  });
+
+  $('custom-glossary-input').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !state.project) {
+      if (file && !state.project) {
+        showAlert('Primero sube un proyecto .elpx antes de adjuntar un glosario adicional.', 'warn');
+      }
+      return;
+    }
+    const form = new FormData();
+    form.append('glossary', file);
+    const res = await fetch(`/api/projects/${state.project.id}/glossary`, { method: 'POST', body: form });
+    const data = await res.json();
+    if (!res.ok) {
+      showAlert(data.error || 'Error cargando glosario adicional.', 'error');
+    } else {
+      $('custom-glossary-status').textContent = `Glosario "${data.filename}" cargado (${data.totalTerms} términos activos en total).`;
+    }
+  });
+
+  $('btn-save-glossaries').addEventListener('click', async () => {
+    const res = await fetch('/api/glossaries', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        glosarioMd: $('edit-glosario-md').value,
+        robotikaMd: $('edit-robotika-md').value
+      })
+    });
+    const data = await res.json();
+    $('glossary-save-msg').textContent = res.ok
+      ? `Glosarios guardados (${data.entryCount} términos activos).`
+      : data.error;
+  });
+
+  $('btn-clear-cache').addEventListener('click', async () => {
+    await fetch('/api/cache', { method: 'DELETE' });
+    await loadHealth();
+    showAlert('Caché local de traducciones vaciada.', 'success');
+  });
+
+  $('btn-start-translate').addEventListener('click', startTranslation);
+
+  $('segment-filter').addEventListener('change', (e) => {
+    state.filterMode = e.target.value;
+    renderSegmentsList();
+  });
+
+  $('segment-search').addEventListener('input', (e) => {
+    state.searchQuery = e.target.value;
+    renderSegmentsList();
+  });
+
+  $('btn-export').addEventListener('click', handleExport);
+
+  // Accessible tabs
+  const tabs = [
+    { btn: $('tab-integrity'), panel: $('panel-integrity') },
+    { btn: $('tab-translation'), panel: $('panel-translation') }
+  ];
+  tabs.forEach(({ btn, panel }, idx) => {
+    btn.addEventListener('click', () => {
+      tabs.forEach((t, i) => {
+        const active = i === idx;
+        t.btn.classList.toggle('is-active', active);
+        t.btn.setAttribute('aria-selected', String(active));
+        t.panel.classList.toggle('hidden', !active);
+      });
+    });
+  });
+}
+
+restoreLocalKeys();
+updateCredentialVisibility('primary');
+updateCredentialVisibility('contrast');
+wireEvents();
+loadHealth();
+loadReferenceGlossaries();
