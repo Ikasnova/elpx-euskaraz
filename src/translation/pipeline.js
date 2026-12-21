@@ -1,5 +1,5 @@
-import { findMatchingGlossaryTerms } from './glossary-loader.js';
-import { ProjectTranslationMemory } from './cache.js';
+import { findMatchingGlossaryTerms } from './glossary-core.js';
+import { ProjectTranslationMemory } from './tm.js';
 import { runProviderTranslation, isLlmProvider } from './providers.js';
 import {
   applyEuskarazPostEdit,

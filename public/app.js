@@ -1,6 +1,7 @@
 const STORAGE_KEY = 'elpx_euskaraz_local_keys_v1';
 
 const state = {
+  backend: null, // server adapter OR browser-engine adapter
   project: null,
   segments: [],
   selectedPageId: 'all',
@@ -10,6 +11,140 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+
+function createServerBackend() {
+  return {
+    mode: 'server',
+    async getHealth() {
+      const res = await fetch('/api/health');
+      if (!res.ok) throw new Error('No server');
+      return res.json();
+    },
+    async getGlossaries() {
+      const res = await fetch('/api/glossaries');
+      return res.json();
+    },
+    async saveGlossaries(body) {
+      const res = await fetch('/api/glossaries', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Error guardando glosarios.');
+      return data;
+    },
+    async uploadElpx(file, { translateAuthor = false } = {}) {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('translateAuthor', String(translateAuthor));
+      const res = await fetch('/api/projects/upload', { method: 'POST', body: form });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Error al analizar el archivo .elpx.');
+      return data;
+    },
+    async loadSampleElpx() {
+      const res = await fetch('/api/projects/load-sample', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'No se pudo cargar la muestra.');
+      return data;
+    },
+    async attachCustomGlossary(file) {
+      const form = new FormData();
+      form.append('glossary', file);
+      const res = await fetch(`/api/projects/${state.project.id}/glossary`, { method: 'POST', body: form });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Error cargando glosario adicional.');
+      return data;
+    },
+    async translate(payload, onProgress) {
+      const res = await fetch(`/api/projects/${state.project.id}/translate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'No se pudo iniciar la traducción.');
+
+      return new Promise((resolve, reject) => {
+        if (state.eventSource) state.eventSource.close();
+        const es = new EventSource(`/api/projects/${state.project.id}/progress`);
+        state.eventSource = es;
+
+        es.onmessage = (ev) => {
+          const msg = JSON.parse(ev.data);
+          if (msg.progress) onProgress?.(msg.progress);
+          if (msg.type === 'done') {
+            es.close();
+            state.eventSource = null;
+            resolve({ stats: msg.stats, progress: msg.progress });
+          } else if (msg.type === 'error') {
+            es.close();
+            state.eventSource = null;
+            reject(new Error(msg.error || 'Error durante la traducción.'));
+          }
+        };
+        es.onerror = () => {
+          es.close();
+          state.eventSource = null;
+          reject(new Error('Se interrumpió la conexión de progreso con el servidor.'));
+        };
+      });
+    },
+    async getSegments() {
+      const res = await fetch(`/api/projects/${state.project.id}/segments`);
+      return res.json();
+    },
+    async editSegment(segId, translatedText) {
+      const res = await fetch(`/api/projects/${state.project.id}/segments/${encodeURIComponent(segId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ translatedText })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'No se pudo guardar el cambio.');
+      return data;
+    },
+    async exportProject() {
+      const res = await fetch(`/api/projects/${state.project.id}/export`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Error al exportar.');
+      return {
+        ...data,
+        downloadUrls: {
+          elpx: `/api/projects/${state.project.id}/download/elpx`,
+          translationReport: `/api/projects/${state.project.id}/download/informe-traduccion`,
+          integrityReport: `/api/projects/${state.project.id}/download/informe-integridad`
+        }
+      };
+    },
+    async clearCache() {
+      const res = await fetch('/api/cache', { method: 'DELETE' });
+      return res.json();
+    }
+  };
+}
+
+async function initBackend() {
+  // Detect whether a local Express API is running; otherwise load the standalone browser engine (GitHub Pages)
+  try {
+    const res = await fetch('/api/health', { headers: { Accept: 'application/json' } });
+    const ct = res.headers.get('content-type') || '';
+    if (res.ok && ct.includes('application/json')) {
+      const data = await res.json();
+      if (data?.ok) {
+        state.backend = createServerBackend();
+        return data;
+      }
+    }
+  } catch {
+    // Expected on static hosting (GitHub Pages)
+  }
+
+  const mod = await import('./browser-engine.js');
+  state.backend = mod.createBrowserClient();
+  return state.backend.getHealth();
+}
 
 function announce(msg) {
   const el = $('sr-status');
@@ -46,20 +181,19 @@ function setActiveStep(stepNum) {
   });
 }
 
-async function loadHealth() {
+async function refreshHealth() {
   try {
-    const res = await fetch('/api/health');
-    const data = await res.json();
-    $('cache-badge').textContent = `Caché local: ${data.cacheEntries} segmentos`;
+    const data = await state.backend.getHealth();
+    const modeLabel = state.backend.mode === 'browser' ? 'Modo navegador (100% cliente)' : 'Servidor local';
+    $('cache-badge').textContent = `${modeLabel} · Caché: ${data.cacheEntries} segmentos`;
   } catch {
-    $('cache-badge').textContent = 'Sin conexión con el servidor local';
+    $('cache-badge').textContent = 'Error inicializando el motor';
   }
 }
 
 async function loadReferenceGlossaries() {
   try {
-    const res = await fetch('/api/glossaries');
-    const data = await res.json();
+    const data = await state.backend.getGlossaries();
     $('edit-glosario-md').value = data.glosarioMd || '';
     $('edit-robotika-md').value = data.robotikaMd || '';
   } catch {
@@ -167,14 +301,10 @@ function renderProjectInspection(project) {
 async function handleElpxUpload(file) {
   if (!file) return;
   clearAlert();
-  const form = new FormData();
-  form.append('file', file);
-  form.append('translateAuthor', String($('chk-translate-author').checked));
-
   try {
-    const res = await fetch('/api/projects/upload', { method: 'POST', body: form });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Error al analizar el archivo .elpx.');
+    const data = await state.backend.uploadElpx(file, {
+      translateAuthor: $('chk-translate-author').checked
+    });
     renderProjectInspection(data);
     await loadSegments();
   } catch (err) {
@@ -185,9 +315,7 @@ async function handleElpxUpload(file) {
 async function handleLoadSample() {
   clearAlert();
   try {
-    const res = await fetch('/api/projects/load-sample', { method: 'POST' });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'No se pudo cargar la muestra.');
+    const data = await state.backend.loadSampleElpx();
     renderProjectInspection(data);
     await loadSegments();
     showAlert('Proyecto de muestra robotika-demo.elpx cargado. Pulsa "Traducir proyecto al euskara batua" en el paso 3.', 'success');
@@ -249,55 +377,27 @@ async function startTranslation() {
   };
 
   try {
-    const res = await fetch(`/api/projects/${state.project.id}/translate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+    const result = await state.backend.translate(payload, (progress) => {
+      renderProgress(progress);
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'No se pudo iniciar la traducción.');
-
-    if (state.eventSource) state.eventSource.close();
-    const es = new EventSource(`/api/projects/${state.project.id}/progress`);
-    state.eventSource = es;
-
-    es.onmessage = async (ev) => {
-      const msg = JSON.parse(ev.data);
-      if (msg.progress) renderProgress(msg.progress);
-      if (msg.type === 'done') {
-        es.close();
-        state.eventSource = null;
-        btn.disabled = false;
-        await loadSegments();
-        await loadHealth();
-        setActiveStep(4);
-        showAlert(
-          `Traducción completada (${msg.stats?.completed ?? 0} segmentos; caché: ${msg.stats?.cacheHits ?? 0}, memoria del proyecto: ${msg.stats?.tmHits ?? 0}). Revisa o edita los segmentos en el paso 4 y exporta en el paso 5.`,
-          'success'
-        );
-      } else if (msg.type === 'error') {
-        es.close();
-        state.eventSource = null;
-        btn.disabled = false;
-        showAlert(`Error durante la traducción: ${msg.error}`, 'error');
-      }
-    };
-
-    es.onerror = () => {
-      es.close();
-      state.eventSource = null;
-      btn.disabled = false;
-    };
+    if (result.progress) renderProgress(result.progress);
+    await loadSegments();
+    await refreshHealth();
+    setActiveStep(4);
+    showAlert(
+      `Traducción completada (${result.stats?.completed ?? 0} segmentos; caché: ${result.stats?.cacheHits ?? 0}, memoria del proyecto: ${result.stats?.tmHits ?? 0}). Revisa o edita los segmentos en el paso 4 y exporta en el paso 5.`,
+      'success'
+    );
   } catch (err) {
+    showAlert(`Error durante la traducción: ${err.message}`, 'error');
+  } finally {
     btn.disabled = false;
-    showAlert(err.message, 'error');
   }
 }
 
 async function loadSegments() {
   if (!state.project) return;
-  const res = await fetch(`/api/projects/${state.project.id}/segments`);
-  const data = await res.json();
+  const data = await state.backend.getSegments();
   state.segments = data.segments || [];
   renderPreviewSidebar();
   renderSegmentsList();
@@ -452,14 +552,7 @@ function renderSegmentsList() {
       const statusEl = card.querySelector('.seg-save-status');
 
       try {
-        const res = await fetch(`/api/projects/${state.project.id}/segments/${encodeURIComponent(segId)}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ translatedText: textarea.value })
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'No se pudo guardar el cambio.');
-
+        const data = await state.backend.editSegment(segId, textarea.value);
         const idx = state.segments.findIndex((s) => s.id === segId);
         if (idx >= 0) state.segments[idx] = data.segment;
 
@@ -483,9 +576,7 @@ async function handleExport() {
   setActiveStep(5);
 
   try {
-    const res = await fetch(`/api/projects/${state.project.id}/export`, { method: 'POST' });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Error al exportar.');
+    const data = await state.backend.exportProject();
 
     $('export-results').classList.remove('hidden');
     const banner = $('validation-banner');
@@ -497,10 +588,12 @@ async function handleExport() {
       banner.textContent = `❌ Se detectaron incidencias de integridad: ${data.validation.errors.join(' | ')}`;
     }
 
-    $('dl-elpx').href = `/api/projects/${state.project.id}/download/elpx`;
+    $('dl-elpx').href = data.downloadUrls.elpx;
     $('dl-elpx').setAttribute('download', data.outputFilename);
-    $('dl-report-translation').href = `/api/projects/${state.project.id}/download/informe-traduccion`;
-    $('dl-report-integrity').href = `/api/projects/${state.project.id}/download/informe-integridad`;
+    $('dl-report-translation').href = data.downloadUrls.translationReport;
+    $('dl-report-translation').setAttribute('download', 'informe-traduccion.md');
+    $('dl-report-integrity').href = data.downloadUrls.integrityReport;
+    $('dl-report-integrity').setAttribute('download', 'informe-integridad.md');
 
     $('integrity-report-preview').textContent = data.integrityReportMd;
     $('translation-report-preview').textContent = data.translationReportMd;
@@ -571,35 +664,29 @@ function wireEvents() {
       }
       return;
     }
-    const form = new FormData();
-    form.append('glossary', file);
-    const res = await fetch(`/api/projects/${state.project.id}/glossary`, { method: 'POST', body: form });
-    const data = await res.json();
-    if (!res.ok) {
-      showAlert(data.error || 'Error cargando glosario adicional.', 'error');
-    } else {
+    try {
+      const data = await state.backend.attachCustomGlossary(file);
       $('custom-glossary-status').textContent = `Glosario "${data.filename}" cargado (${data.totalTerms} términos activos en total).`;
+    } catch (err) {
+      showAlert(err.message, 'error');
     }
   });
 
   $('btn-save-glossaries').addEventListener('click', async () => {
-    const res = await fetch('/api/glossaries', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    try {
+      const data = await state.backend.saveGlossaries({
         glosarioMd: $('edit-glosario-md').value,
         robotikaMd: $('edit-robotika-md').value
-      })
-    });
-    const data = await res.json();
-    $('glossary-save-msg').textContent = res.ok
-      ? `Glosarios guardados (${data.entryCount} términos activos).`
-      : data.error;
+      });
+      $('glossary-save-msg').textContent = `Glosarios guardados (${data.entryCount} términos activos).`;
+    } catch (err) {
+      $('glossary-save-msg').textContent = err.message;
+    }
   });
 
   $('btn-clear-cache').addEventListener('click', async () => {
-    await fetch('/api/cache', { method: 'DELETE' });
-    await loadHealth();
+    await state.backend.clearCache();
+    await refreshHealth();
     showAlert('Caché local de traducciones vaciada.', 'success');
   });
 
@@ -617,7 +704,6 @@ function wireEvents() {
 
   $('btn-export').addEventListener('click', handleExport);
 
-  // Accessible tabs
   const tabs = [
     { btn: $('tab-integrity'), panel: $('panel-integrity') },
     { btn: $('tab-translation'), panel: $('panel-translation') }
@@ -634,9 +720,12 @@ function wireEvents() {
   });
 }
 
-restoreLocalKeys();
-updateCredentialVisibility('primary');
-updateCredentialVisibility('contrast');
-wireEvents();
-loadHealth();
-loadReferenceGlossaries();
+(async function bootstrap() {
+  restoreLocalKeys();
+  updateCredentialVisibility('primary');
+  updateCredentialVisibility('contrast');
+  wireEvents();
+  await initBackend();
+  await refreshHealth();
+  await loadReferenceGlossaries();
+})();

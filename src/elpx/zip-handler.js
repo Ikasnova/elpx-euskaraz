@@ -1,8 +1,8 @@
-import crypto from 'node:crypto';
 import JSZip from 'jszip';
+import { sha256Hex, toUint8Array, encodeUtf8 } from '../utils/bytes.js';
 
-export function sha256(buffer) {
-  return crypto.createHash('sha256').update(buffer).digest('hex');
+export async function sha256(bytes) {
+  return sha256Hex(bytes);
 }
 
 function isSafeZipPath(entryPath) {
@@ -14,13 +14,13 @@ function isSafeZipPath(entryPath) {
 }
 
 /**
- * Unpack an .elpx ZIP buffer into an ordered, lossless in-memory representation
+ * Unpack an .elpx ZIP buffer/Uint8Array into an ordered, lossless in-memory representation
  * recording exact entry order, compression method (STORE/DEFLATE), timestamps, and SHA-256 hashes.
  */
-export async function unpackElpx(buffer) {
+export async function unpackElpx(input) {
   let zip;
   try {
-    zip = await JSZip.loadAsync(buffer);
+    zip = await JSZip.loadAsync(toUint8Array(input));
   } catch (err) {
     throw new Error(`El archivo no es un paquete ZIP/.elpx válido: ${err.message}`);
   }
@@ -56,7 +56,9 @@ export async function unpackElpx(buffer) {
       continue;
     }
 
-    const rawBuffer = await zipEntry.async('nodebuffer');
+    const rawBytes = await zipEntry.async('uint8array');
+    const hash = await sha256Hex(rawBytes);
+    const storedBytes = typeof Buffer !== 'undefined' ? Buffer.from(rawBytes) : rawBytes;
     const record = {
       path: relativePath,
       dir: false,
@@ -64,9 +66,9 @@ export async function unpackElpx(buffer) {
       date: zipEntry.date,
       unixPermissions: zipEntry.unixPermissions,
       dosPermissions: zipEntry.dosPermissions,
-      buffer: rawBuffer,
-      size: rawBuffer.length,
-      sha256: sha256(rawBuffer)
+      buffer: storedBytes,
+      size: storedBytes.length,
+      sha256: hash
     };
     entries.push(record);
     fileMap.set(relativePath, record);
@@ -89,13 +91,13 @@ export async function repackElpx(unpacked, modifiedFilesMap = new Map()) {
     }
 
     const isModified = modifiedFilesMap.has(entry.path);
-    const contentBuffer = isModified
-      ? Buffer.isBuffer(modifiedFilesMap.get(entry.path))
-        ? modifiedFilesMap.get(entry.path)
-        : Buffer.from(String(modifiedFilesMap.get(entry.path)), 'utf8')
-      : entry.buffer; // Exact byte-for-byte original Buffer
+    const contentBytes = isModified
+      ? typeof modifiedFilesMap.get(entry.path) === 'string'
+        ? encodeUtf8(modifiedFilesMap.get(entry.path))
+        : toUint8Array(modifiedFilesMap.get(entry.path))
+      : entry.buffer; // Exact byte-for-byte original Uint8Array
 
-    outZip.file(entry.path, contentBuffer, {
+    outZip.file(entry.path, contentBytes, {
       binary: true,
       compression: entry.compression,
       date: entry.date,
@@ -105,5 +107,6 @@ export async function repackElpx(unpacked, modifiedFilesMap = new Map()) {
     });
   }
 
-  return outZip.generateAsync({ type: 'nodebuffer' });
+  const outBytes = await outZip.generateAsync({ type: 'uint8array' });
+  return typeof Buffer !== 'undefined' ? Buffer.from(outBytes) : outBytes;
 }

@@ -1,4 +1,5 @@
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
+import { decodeUtf8, encodeUtf8 } from '../utils/bytes.js';
 import { parseHtmlForTranslation } from './html-segments.js';
 import { parseJsonPropertiesForTranslation } from './json-segments.js';
 
@@ -89,7 +90,7 @@ export function inspectAndParseElpx(unpacked, { translateAuthor = false } = {}) 
   }
 
   const contentXmlRecord = unpacked.fileMap.get('content.xml');
-  const contentXmlString = contentXmlRecord.buffer.toString('utf8');
+  const contentXmlString = decodeUtf8(contentXmlRecord.buffer);
   const doc = parseXmlStrict(contentXmlString);
   const root = doc.documentElement;
 
@@ -368,7 +369,7 @@ export function inspectAndParseElpx(unpacked, { translateAuthor = false } = {}) 
       !p.startsWith('idevices/') &&
       !p.startsWith('content/resources/')
     ) {
-      const htmlStr = entry.buffer.toString('utf8');
+      const htmlStr = decodeUtf8(entry.buffer);
       const parsedHtml = parseHtmlForTranslation(htmlStr, {
         isFullDocument: true,
         context: {
@@ -434,11 +435,11 @@ export function inspectAndParseElpx(unpacked, { translateAuthor = false } = {}) 
 
     const serializedXml = new XMLSerializer().serializeToString(doc);
     const modifiedFiles = new Map();
-    modifiedFiles.set('content.xml', Buffer.from(serializedXml, 'utf8'));
+    modifiedFiles.set('content.xml', encodeUtf8(serializedXml));
 
     for (const sb of standaloneHtmlBindings) {
       const newDocHtml = sb.parsedHtml.applyTranslations(translatedById, { setHtmlLangEu: true });
-      modifiedFiles.set(sb.path, Buffer.from(newDocHtml, 'utf8'));
+      modifiedFiles.set(sb.path, encodeUtf8(newDocHtml));
     }
 
     return modifiedFiles;

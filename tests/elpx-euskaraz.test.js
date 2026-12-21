@@ -281,3 +281,48 @@ test('4. Protección de etiquetas inline ante marcadores dañados, glosario pers
   assert.equal(csvGloss.entries[0].target, 'oinarrizko plaka');
 });
 
+test('5. Motor estático cliente (GitHub Pages): flujo completo sin servidor backend', async () => {
+  const { createBrowserClient } = await import('../src/browser/browser-api.js');
+  const sampleBuf = await createSampleElpxBuffer();
+  const glosarioMd = await fs.readFile(path.join(ROOT_DIR, 'references', 'glosario.md'), 'utf8');
+  const robotikaMd = await fs.readFile(path.join(ROOT_DIR, 'references', 'estudio-comparativo-robotika.md'), 'utf8');
+
+  // Minimal in-memory localStorage + static-file fetch shim for browser-mode verification
+  const memStore = new Map();
+  const prevStorage = globalThis.localStorage;
+  const prevFetch = globalThis.fetch;
+
+  globalThis.localStorage = {
+    getItem: (k) => (memStore.has(k) ? memStore.get(k) : null),
+    setItem: (k, v) => memStore.set(k, String(v)),
+    removeItem: (k) => memStore.delete(k)
+  };
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith('glosario.md')) return new Response(glosarioMd, { status: 200 });
+    if (u.endsWith('estudio-comparativo-robotika.md')) return new Response(robotikaMd, { status: 200 });
+    if (u.endsWith('robotika-demo.elpx')) return new Response(sampleBuf, { status: 200 });
+    return new Response('Not Found', { status: 404 });
+  };
+
+  try {
+    const client = createBrowserClient();
+    const health = await client.getHealth();
+    assert.equal(health.mode, 'browser');
+
+    const proj = await client.loadSampleElpx();
+    assert.equal(proj.pages.length, 4);
+
+    const tr = await client.translate({ primaryEngine: 'demo', contrastEngine: 'none', register: 'educativo' });
+    assert.equal(tr.stats.completed, proj.totalSegments);
+
+    const exp = await client.exportProject();
+    assert.equal(exp.validation.valid, true);
+    assert.ok(exp.downloadUrls.elpx.startsWith('blob:'));
+    assert.match(exp.integrityReportMd, /VÁLIDO — Integridad 100% preservada/);
+  } finally {
+    globalThis.localStorage = prevStorage;
+    globalThis.fetch = prevFetch;
+  }
+});
+

@@ -54,7 +54,13 @@ export async function fetchWithRetry(url, options, { maxRetries = 3, baseDelayMs
       clearTimeout(timer);
       lastError = err;
       if (attempt === maxRetries || (err.status && !RETRYABLE_STATUS.has(err.status))) {
-        throw new Error(sanitizeErrorMessage(err));
+        const msg = sanitizeErrorMessage(err);
+        if (typeof window !== 'undefined' && /failed to fetch|networkerror|cors/i.test(msg)) {
+          throw new Error(
+            'La API externa bloqueó la petición directa desde el navegador (CORS) o no es accesible. Usa OpenAI/Gemini/Anthropic/Demo en la versión web, o ejecuta la app en local con "npm start" para Itzuli/Elia.'
+          );
+        }
+        throw new Error(msg);
       }
       const backoff = baseDelayMs * Math.pow(2, attempt) + Math.floor(Math.random() * 250);
       await sleep(backoff);
@@ -217,7 +223,8 @@ async function translateWithAnthropic(text, config, promptCtx) {
     headers: {
       'Content-Type': 'application/json',
       'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01'
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true'
     },
     body: JSON.stringify({
       model,

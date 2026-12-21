@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
 import path from 'node:path';
+export { ProjectTranslationMemory } from './tm.js';
 
 /**
  * Persistent local translation cache for resuming jobs and avoiding duplicate API calls.
@@ -72,41 +73,5 @@ export class TranslationCache {
 
   size() {
     return this.entries.size;
-  }
-}
-
-/**
- * Per-project Translation Memory guaranteeing 1 unique Basque equivalent per concept/segment.
- */
-export class ProjectTranslationMemory {
-  constructor() {
-    this.exactMap = new Map();
-    this.termMap = new Map();
-  }
-
-  normalize(text) {
-    return String(text || '').trim().replace(/\s+/g, ' ');
-  }
-
-  getExact(sourceText) {
-    return this.exactMap.get(this.normalize(sourceText)) || null;
-  }
-
-  rememberExact(sourceText, translatedText) {
-    const norm = this.normalize(sourceText);
-    if (norm && translatedText) {
-      this.exactMap.set(norm, translatedText);
-    }
-  }
-
-  rememberTerm(sourceTerm, chosenEuTerm) {
-    const key = sourceTerm.toLowerCase().trim();
-    if (!this.termMap.has(key)) {
-      this.termMap.set(key, chosenEuTerm);
-    }
-  }
-
-  getTerm(sourceTerm) {
-    return this.termMap.get(sourceTerm.toLowerCase().trim()) || null;
   }
 }

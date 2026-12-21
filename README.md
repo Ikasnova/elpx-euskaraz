@@ -1,6 +1,10 @@
 # elpx-euskaraz · Traductor de proyectos eXeLearning 4.0+ (`.elpx`) al euskara batua
 
-Aplicación web local completa para traducir proyectos de **eXeLearning 4.0 o superior (`.elpx`, formato ODE 2.0)** del castellano (u otro idioma de origen) al **euskara batua**, siguiendo estrictamente la **skill `euskaraz` v2.0** (`SKILL.md`).
+🚀 **Aplicación web desplegada (ejecutable directamente en el navegador)**: **https://ikasnova.github.io/elpx-euskaraz/**
+
+Aplicación web (ejecutable tanto en **GitHub Pages 100% en navegador** sin instalar nada como en **servidor local Node.js**) para traducir proyectos de **eXeLearning 4.0 o superior (`.elpx`, formato ODE 2.0)** del castellano (u otro idioma de origen) al **euskara batua**, siguiendo estrictamente la **skill `euskaraz` v2.0** (`SKILL.md`).
+
+> **Privacidad en la versión web**: en GitHub Pages todo el procesamiento del `.elpx`, la validación SHA-256 y la caché se ejecutan localmente en tu navegador (tus archivos nunca se suben a ningún servidor). Para motores con restricciones CORS en navegador (como Itzuli o Elia), puedes usar la versión local (`npm start`) o indicar un endpoint proxy.
 
 ## Regla fundamental: solo se modifica el texto
 

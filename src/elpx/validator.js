@@ -1,4 +1,5 @@
 import { unpackElpx } from './zip-handler.js';
+import { decodeUtf8 } from '../utils/bytes.js';
 import { parseXmlStrict } from './xml-parser.js';
 import { extractHtmlStructureMetrics } from './html-segments.js';
 import { extractJsonSchemaFingerprint } from './json-segments.js';
@@ -209,8 +210,8 @@ export async function validateElpxIntegrity(originalBuffer, translatedBuffer) {
   let afterSnap = null;
 
   try {
-    beforeSnap = extractXmlSnapshot(beforeZip.fileMap.get('content.xml').buffer.toString('utf8'));
-    afterSnap = extractXmlSnapshot(afterZip.fileMap.get('content.xml').buffer.toString('utf8'));
+    beforeSnap = extractXmlSnapshot(decodeUtf8(beforeZip.fileMap.get('content.xml').buffer));
+    afterSnap = extractXmlSnapshot(decodeUtf8(afterZip.fileMap.get('content.xml').buffer));
   } catch (err) {
     errors.push(`Error de validación XML: ${err.message}`);
   }
