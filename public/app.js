@@ -1,9 +1,12 @@
 const STORAGE_KEY = 'elpx_euskaraz_local_keys_v1';
+const VIEW_MODE_KEY = 'elpx_euskaraz_view_mode_v1';
 
 const state = {
   backend: null, // server adapter OR browser-engine adapter
+  viewMode: 'simple', // 'simple' | 'advanced'
   project: null,
   segments: [],
+  lastExport: null,
   selectedPageId: 'all',
   filterMode: 'all',
   searchQuery: '',
@@ -126,7 +129,6 @@ function createServerBackend() {
 }
 
 async function initBackend() {
-  // Detect whether a local Express API is running; otherwise load the standalone browser engine (GitHub Pages)
   try {
     const res = await fetch('/api/health', { headers: { Accept: 'application/json' } });
     const ct = res.headers.get('content-type') || '';
@@ -138,7 +140,7 @@ async function initBackend() {
       }
     }
   } catch {
-    // Expected on static hosting (GitHub Pages)
+    // Static hosting (GitHub Pages)
   }
 
   const mod = await import('./browser-engine.js');
@@ -181,13 +183,70 @@ function setActiveStep(stepNum) {
   });
 }
 
+function setViewMode(mode, { persist = true } = {}) {
+  state.viewMode = mode === 'advanced' ? 'advanced' : 'simple';
+  const isSimple = state.viewMode === 'simple';
+
+  $('simple-view').classList.toggle('hidden', !isSimple);
+  $('advanced-view').classList.toggle('hidden', isSimple);
+  $('advanced-stepper').classList.toggle('hidden', isSimple);
+
+  $('btn-mode-simple').classList.toggle('is-active', isSimple);
+  $('btn-mode-simple').setAttribute('aria-pressed', String(isSimple));
+  $('btn-mode-advanced').classList.toggle('is-active', !isSimple);
+  $('btn-mode-advanced').setAttribute('aria-pressed', String(!isSimple));
+
+  if (persist) {
+    try {
+      localStorage.setItem(VIEW_MODE_KEY, state.viewMode);
+    } catch {
+      // ignore
+    }
+  }
+
+  announce(isSimple ? 'Vista simple activada.' : 'Vista avanzada activada.');
+}
+
+function syncEngineSimpleToAdvanced() {
+  $('primary-engine').value = $('simple-engine').value;
+  $('primary-api-key').value = $('simple-api-key').value;
+  $('primary-api-id').value = $('simple-api-id').value;
+  updateCredentialVisibility('primary');
+  updateSimpleCredentialVisibility();
+}
+
+function syncEngineAdvancedToSimple() {
+  $('simple-engine').value = $('primary-engine').value;
+  $('simple-api-key').value = $('primary-api-key').value;
+  $('simple-api-id').value = $('primary-api-id').value;
+  updateSimpleCredentialVisibility();
+  updateCredentialVisibility('primary');
+}
+
+function updateSimpleCredentialVisibility() {
+  const engine = $('simple-engine').value;
+  const needsAuth = engine !== 'demo';
+  $('simple-api-key-wrap').classList.toggle('hidden', !needsAuth);
+  $('simple-api-id-wrap').classList.toggle('hidden', engine !== 'elia');
+}
+
+function updateCredentialVisibility(prefix) {
+  const engine = $(`${prefix}-engine`).value;
+  const wrap = $(`${prefix}-credentials`);
+  const needsAuth = engine !== 'demo' && engine !== 'none';
+  wrap.classList.toggle('hidden', !needsAuth);
+  $(`${prefix}-api-id-wrap`).classList.toggle('hidden', engine !== 'elia');
+  const isLlm = engine === 'openai' || engine === 'gemini' || engine === 'anthropic';
+  $(`${prefix}-model-wrap`).classList.toggle('hidden', !isLlm);
+}
+
 async function refreshHealth() {
   try {
     const data = await state.backend.getHealth();
-    const modeLabel = state.backend.mode === 'browser' ? 'Modo navegador (100% cliente)' : 'Servidor local';
-    $('cache-badge').textContent = `${modeLabel} · Caché: ${data.cacheEntries} segmentos`;
+    const modeLabel = state.backend.mode === 'browser' ? 'En navegador' : 'Local';
+    $('cache-badge').textContent = `${modeLabel} · Caché: ${data.cacheEntries}`;
   } catch {
-    $('cache-badge').textContent = 'Error inicializando el motor';
+    $('cache-badge').textContent = 'Error de inicio';
   }
 }
 
@@ -199,16 +258,6 @@ async function loadReferenceGlossaries() {
   } catch {
     // non-fatal
   }
-}
-
-function updateCredentialVisibility(prefix) {
-  const engine = $(`${prefix}-engine`).value;
-  const wrap = $(`${prefix}-credentials`);
-  const needsAuth = engine !== 'demo' && engine !== 'none';
-  wrap.classList.toggle('hidden', !needsAuth);
-  $(`${prefix}-api-id-wrap`).classList.toggle('hidden', engine !== 'elia');
-  const isLlm = engine === 'openai' || engine === 'gemini' || engine === 'anthropic';
-  $(`${prefix}-model-wrap`).classList.toggle('hidden', !isLlm);
 }
 
 function restoreLocalKeys() {
@@ -225,8 +274,9 @@ function restoreLocalKeys() {
         $(field).value = saved[field];
       }
     }
+    syncEngineAdvancedToSimple();
   } catch {
-    // ignore corrupted localStorage
+    // ignore
   }
 }
 
@@ -259,15 +309,30 @@ function renderPageTreeHtml(nodes) {
 
 function renderProjectInspection(project) {
   state.project = project;
-  $('inspection-panel').classList.remove('hidden');
+  state.lastExport = null;
+
+  // Enable buttons in both views
+  $('btn-simple-go').disabled = false;
   $('btn-start-translate').disabled = false;
   $('btn-export').disabled = false;
 
+  // Update Simple view loaded pill
+  const idevTotal = Object.values(project.ideviceCounts).reduce((a, b) => a + b, 0);
+  $('simple-empty-state').classList.add('hidden');
+  $('simple-file-loaded').classList.remove('hidden');
+  $('simple-file-name').textContent = project.filename;
+  $('simple-file-meta').textContent =
+    `${project.pages.length} páginas · ${idevTotal} iDevices · ${project.totalSegments} textos · eXeLearning ${project.exeLearningVersion}`;
+  $('simple-result-box').classList.add('hidden');
+  $('simple-progress-wrap').classList.add('hidden');
+
+  // Update Advanced view inspection card
+  $('inspection-panel').classList.remove('hidden');
   const fs = project.filesSummary;
   $('inspection-metrics').innerHTML = `
     <div class="metric-card"><span class="metric-val">${escapeHtml(project.exeLearningVersion)}</span><span class="metric-label">eXeLearning (ODE ${escapeHtml(project.odeVersion)})</span></div>
     <div class="metric-card"><span class="metric-val">${project.pages.length}</span><span class="metric-label">Páginas en jerarquía</span></div>
-    <div class="metric-card"><span class="metric-val">${Object.values(project.ideviceCounts).reduce((a, b) => a + b, 0)}</span><span class="metric-label">iDevices totales</span></div>
+    <div class="metric-card"><span class="metric-val">${idevTotal}</span><span class="metric-label">iDevices totales</span></div>
     <div class="metric-card"><span class="metric-val">${project.totalSegments}</span><span class="metric-label">Segmentos traducibles</span></div>
     <div class="metric-card"><span class="metric-val">${fs.binaryResources.length + fs.styleAndScriptFiles.length}</span><span class="metric-label">Recursos/CSS intactos</span></div>
   `;
@@ -295,7 +360,7 @@ function renderProjectInspection(project) {
   renderProgress(project.progress);
   $('export-results').classList.add('hidden');
   setActiveStep(2);
-  announce(`Proyecto ${project.filename} analizado correctamente: ${project.pages.length} páginas y ${project.totalSegments} segmentos.`);
+  announce(`Archivo ${project.filename} listo: ${project.pages.length} páginas y ${project.totalSegments} textos.`);
 }
 
 async function handleElpxUpload(file) {
@@ -318,7 +383,9 @@ async function handleLoadSample() {
     const data = await state.backend.loadSampleElpx();
     renderProjectInspection(data);
     await loadSegments();
-    showAlert('Proyecto de muestra robotika-demo.elpx cargado. Pulsa "Traducir proyecto al euskara batua" en el paso 3.', 'success');
+    if (state.viewMode === 'advanced') {
+      showAlert('Proyecto de muestra robotika-demo.elpx cargado. Pulsa "Traducir proyecto al euskara batua" en el paso 3.', 'success');
+    }
   } catch (err) {
     showAlert(err.message, 'error');
   }
@@ -327,6 +394,14 @@ async function handleLoadSample() {
 function renderProgress(progress) {
   if (!progress) return;
   const pct = progress.total ? Math.round((progress.completed / progress.total) * 100) : 0;
+
+  // Simple progress bar
+  $('simple-progress-label').textContent = `Traduciendo… (${progress.completed} / ${progress.total} textos)`;
+  $('simple-progress-pct').textContent = `${pct}%`;
+  $('simple-progressbar').setAttribute('aria-valuenow', String(pct));
+  $('simple-progressbar-fill').style.width = `${pct}%`;
+
+  // Advanced progress bars
   $('progress-label').textContent = `Progreso global: ${progress.completed} / ${progress.total} segmentos`;
   $('progress-pct').textContent = `${pct}%`;
   $('global-progressbar').setAttribute('aria-valuenow', String(pct));
@@ -351,22 +426,17 @@ function renderProgress(progress) {
     .join('');
 }
 
-async function startTranslation() {
-  if (!state.project) return;
-  clearAlert();
-  persistLocalKeysIfAllowed();
-
-  const btn = $('btn-start-translate');
-  btn.disabled = true;
-  setActiveStep(3);
-
-  const payload = {
+function buildTranslatePayload({ simpleMode = false } = {}) {
+  if (simpleMode) {
+    syncEngineSimpleToAdvanced();
+  }
+  return {
     primaryEngine: $('primary-engine').value,
     primaryApiKey: $('primary-api-key').value.trim(),
     primaryApiId: $('primary-api-id').value.trim(),
     primaryModel: $('primary-model').value.trim(),
     primaryEndpoint: $('primary-endpoint').value.trim(),
-    contrastEngine: $('contrast-engine').value,
+    contrastEngine: simpleMode ? 'none' : $('contrast-engine').value,
     contrastApiKey: $('contrast-api-key').value.trim(),
     contrastApiId: $('contrast-api-id').value.trim(),
     contrastModel: $('contrast-model').value.trim(),
@@ -375,8 +445,109 @@ async function startTranslation() {
     register: $('register-select').value,
     useCache: $('chk-use-cache').checked
   };
+}
+
+function applyExportToBothViews(data) {
+  state.lastExport = data;
+
+  // Simple view result card
+  $('simple-result-box').classList.remove('hidden');
+  if (data.validation.valid) {
+    $('simple-result-title').textContent = `✅ ¡${data.outputFilename} listo y verificado!`;
+    $('simple-result-summary').textContent =
+      `Páginas, estilo, imágenes y código 100% intactos (${(data.sizeBytes / 1024).toFixed(1)} KB). La descarga se ha iniciado automáticamente.`;
+  } else {
+    $('simple-result-title').textContent = `⚠️ ${data.outputFilename} generado con avisos`;
+    $('simple-result-summary').textContent = data.validation.errors.join(' · ');
+  }
+  $('simple-dl-elpx').href = data.downloadUrls.elpx;
+  $('simple-dl-elpx').setAttribute('download', data.outputFilename);
+  $('simple-dl-translation').href = data.downloadUrls.translationReport;
+  $('simple-dl-translation').setAttribute('download', 'informe-traduccion.md');
+  $('simple-dl-integrity').href = data.downloadUrls.integrityReport;
+  $('simple-dl-integrity').setAttribute('download', 'informe-integridad.md');
+
+  // Advanced view export card
+  $('export-results').classList.remove('hidden');
+  const banner = $('validation-banner');
+  if (data.validation.valid) {
+    banner.className = 'alert alert-success';
+    banner.textContent = `✅ Paquete ${data.outputFilename} (${data.sizeBytes} bytes) validado sin errores: árbol de páginas, iDevices, HTML/JSON y hashes SHA-256 de recursos 100% intactos.`;
+  } else {
+    banner.className = 'alert alert-error';
+    banner.textContent = `❌ Se detectaron incidencias de integridad: ${data.validation.errors.join(' | ')}`;
+  }
+
+  $('dl-elpx').href = data.downloadUrls.elpx;
+  $('dl-elpx').setAttribute('download', data.outputFilename);
+  $('dl-report-translation').href = data.downloadUrls.translationReport;
+  $('dl-report-translation').setAttribute('download', 'informe-traduccion.md');
+  $('dl-report-integrity').href = data.downloadUrls.integrityReport;
+  $('dl-report-integrity').setAttribute('download', 'informe-integridad.md');
+
+  $('integrity-report-preview').textContent = data.integrityReportMd;
+  $('translation-report-preview').textContent = data.translationReportMd;
+}
+
+function triggerDownload(url, filename) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/**
+ * Simple mode 1-click flow: Translate -> Validate -> Auto-download .elpx
+ */
+async function runSimpleOneClickFlow() {
+  if (!state.project) return;
+  clearAlert();
+  persistLocalKeysIfAllowed();
+
+  const btn = $('btn-simple-go');
+  btn.disabled = true;
+  btn.textContent = 'Traduciendo al euskara batua…';
+  $('simple-result-box').classList.add('hidden');
+  $('simple-progress-wrap').classList.remove('hidden');
 
   try {
+    const payload = buildTranslatePayload({ simpleMode: true });
+    const result = await state.backend.translate(payload, (progress) => {
+      renderProgress(progress);
+    });
+    if (result.progress) renderProgress(result.progress);
+
+    $('simple-progress-label').textContent = 'Validando integridad y generando .elpx…';
+    await loadSegments();
+    await refreshHealth();
+
+    const exportData = await state.backend.exportProject();
+    applyExportToBothViews(exportData);
+
+    // Automatically download the translated .elpx right away!
+    triggerDownload(exportData.downloadUrls.elpx, exportData.outputFilename);
+    announce(`Traducción completada. Descargando ${exportData.outputFilename}.`);
+  } catch (err) {
+    showAlert(`No se pudo completar la traducción: ${err.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Traducir al euskera y descargar .elpx';
+  }
+}
+
+async function startAdvancedTranslation() {
+  if (!state.project) return;
+  clearAlert();
+  persistLocalKeysIfAllowed();
+
+  const btn = $('btn-start-translate');
+  btn.disabled = true;
+  setActiveStep(3);
+
+  try {
+    const payload = buildTranslatePayload({ simpleMode: false });
     const result = await state.backend.translate(payload, (progress) => {
       renderProgress(progress);
     });
@@ -577,27 +748,7 @@ async function handleExport() {
 
   try {
     const data = await state.backend.exportProject();
-
-    $('export-results').classList.remove('hidden');
-    const banner = $('validation-banner');
-    if (data.validation.valid) {
-      banner.className = 'alert alert-success';
-      banner.textContent = `✅ Paquete ${data.outputFilename} (${data.sizeBytes} bytes) validado sin errores: árbol de páginas, iDevices, HTML/JSON y hashes SHA-256 de recursos 100% intactos.`;
-    } else {
-      banner.className = 'alert alert-error';
-      banner.textContent = `❌ Se detectaron incidencias de integridad: ${data.validation.errors.join(' | ')}`;
-    }
-
-    $('dl-elpx').href = data.downloadUrls.elpx;
-    $('dl-elpx').setAttribute('download', data.outputFilename);
-    $('dl-report-translation').href = data.downloadUrls.translationReport;
-    $('dl-report-translation').setAttribute('download', 'informe-traduccion.md');
-    $('dl-report-integrity').href = data.downloadUrls.integrityReport;
-    $('dl-report-integrity').setAttribute('download', 'informe-integridad.md');
-
-    $('integrity-report-preview').textContent = data.integrityReportMd;
-    $('translation-report-preview').textContent = data.translationReportMd;
-
+    applyExportToBothViews(data);
     announce(`Exportación completada: ${data.outputFilename}.`);
   } catch (err) {
     showAlert(err.message, 'error');
@@ -606,35 +757,59 @@ async function handleExport() {
   }
 }
 
-function wireEvents() {
-  const dropzone = $('dropzone');
-  const fileInput = $('elpx-file-input');
-
-  fileInput.addEventListener('change', () => {
-    if (fileInput.files?.[0]) handleElpxUpload(fileInput.files[0]);
+function wireDropzone(dropzoneEl, inputEl) {
+  inputEl.addEventListener('change', () => {
+    if (inputEl.files?.[0]) handleElpxUpload(inputEl.files[0]);
   });
-
-  dropzone.addEventListener('dragover', (e) => {
+  dropzoneEl.addEventListener('dragover', (e) => {
     e.preventDefault();
-    dropzone.classList.add('is-dragover');
+    dropzoneEl.classList.add('is-dragover');
   });
-  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('is-dragover'));
-  dropzone.addEventListener('drop', (e) => {
+  dropzoneEl.addEventListener('dragleave', () => dropzoneEl.classList.remove('is-dragover'));
+  dropzoneEl.addEventListener('drop', (e) => {
     e.preventDefault();
-    dropzone.classList.remove('is-dragover');
+    dropzoneEl.classList.remove('is-dragover');
     if (e.dataTransfer?.files?.[0]) handleElpxUpload(e.dataTransfer.files[0]);
   });
-  dropzone.addEventListener('keydown', (e) => {
+  dropzoneEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      fileInput.click();
+      inputEl.click();
     }
   });
+}
 
+function wireEvents() {
+  // Mode toggle
+  $('btn-mode-simple').addEventListener('click', () => setViewMode('simple'));
+  $('btn-mode-advanced').addEventListener('click', () => setViewMode('advanced'));
+  $('btn-switch-to-advanced-link').addEventListener('click', () => setViewMode('advanced'));
+  $('btn-open-advanced-review').addEventListener('click', () => {
+    setViewMode('advanced');
+    setActiveStep(4);
+    $('paso-4').scrollIntoView({ behavior: 'smooth' });
+  });
+
+  // Dropzones (Simple & Advanced)
+  wireDropzone($('simple-dropzone'), $('simple-file-input'));
+  wireDropzone($('dropzone'), $('elpx-file-input'));
+
+  // Sample loaders
+  $('btn-simple-sample').addEventListener('click', handleLoadSample);
   $('btn-load-sample').addEventListener('click', handleLoadSample);
 
-  $('primary-engine').addEventListener('change', () => updateCredentialVisibility('primary'));
+  // Sync Simple <-> Advanced engine fields
+  $('simple-engine').addEventListener('change', syncEngineSimpleToAdvanced);
+  $('simple-api-key').addEventListener('input', syncEngineSimpleToAdvanced);
+  $('simple-api-id').addEventListener('input', syncEngineSimpleToAdvanced);
+
+  $('primary-engine').addEventListener('change', syncEngineAdvancedToSimple);
+  $('primary-api-key').addEventListener('input', syncEngineAdvancedToSimple);
+  $('primary-api-id').addEventListener('input', syncEngineAdvancedToSimple);
   $('contrast-engine').addEventListener('change', () => updateCredentialVisibility('contrast'));
+
+  // Simple 1-click button
+  $('btn-simple-go').addEventListener('click', runSimpleOneClickFlow);
 
   document.querySelectorAll('.toggle-secret').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -649,6 +824,8 @@ function wireEvents() {
   $('btn-clear-keys').addEventListener('click', () => {
     localStorage.removeItem(STORAGE_KEY);
     $('chk-remember-keys').checked = false;
+    $('simple-api-key').value = '';
+    $('simple-api-id').value = '';
     $('primary-api-key').value = '';
     $('primary-api-id').value = '';
     $('contrast-api-key').value = '';
@@ -690,7 +867,7 @@ function wireEvents() {
     showAlert('Caché local de traducciones vaciada.', 'success');
   });
 
-  $('btn-start-translate').addEventListener('click', startTranslation);
+  $('btn-start-translate').addEventListener('click', startAdvancedTranslation);
 
   $('segment-filter').addEventListener('change', (e) => {
     state.filterMode = e.target.value;
@@ -721,10 +898,21 @@ function wireEvents() {
 }
 
 (async function bootstrap() {
+  const savedMode = (() => {
+    try {
+      return localStorage.getItem(VIEW_MODE_KEY) || 'simple';
+    } catch {
+      return 'simple';
+    }
+  })();
+  setViewMode(savedMode, { persist: false });
+
   restoreLocalKeys();
+  updateSimpleCredentialVisibility();
   updateCredentialVisibility('primary');
   updateCredentialVisibility('contrast');
   wireEvents();
+
   await initBackend();
   await refreshHealth();
   await loadReferenceGlossaries();
